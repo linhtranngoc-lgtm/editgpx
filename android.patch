@@ -97,19 +97,21 @@ index 0000000..0f23a9e
 +                  if-no-files-found: error
 +                  retention-days: 14
 diff --git a/tauri/Cargo.toml b/tauri/Cargo.toml
-index 0204694..5131a57 100644
+index 0204694..c2e95ed 100644
 --- a/tauri/Cargo.toml
 +++ b/tauri/Cargo.toml
-@@ -25,6 +25,8 @@ tauri-build = { version = "2", features = [] }
+@@ -25,15 +25,16 @@ tauri-build = { version = "2", features = [] }
  
  [dependencies]
  tauri = { version = "2", features = [] }
+-serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
 +
 +[target.'cfg(not(target_os = "android"))'.dependencies]
- serde = { version = "1", features = ["derive"] }
- serde_json = "1"
++serde = { version = "1", features = ["derive"] }
  uuid = { version = "1", features = ["serde"] }
-@@ -33,7 +35,6 @@ pollster = "1.0.1"
+ gpx-engine = { path = "../gpx-rs" }
+ pollster = "1.0.1"
  notify = "8.2.0"
  notify-debouncer-mini = "0.7.0"
  tauri-plugin-dialog = "2.8.2"
@@ -189,7 +191,7 @@ index 0000000..e7be7fd
 +    "permissions": ["core:default"]
 +}
 diff --git a/tauri/src/lib.rs b/tauri/src/lib.rs
-index 0f05577..e8c7a90 100644
+index 0f05577..17d8a9f 100644
 --- a/tauri/src/lib.rs
 +++ b/tauri/src/lib.rs
 @@ -1,21 +1,30 @@
@@ -250,6 +252,14 @@ index 0f05577..e8c7a90 100644
  #[cfg(target_os = "macos")]
  fn menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
      use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem, Submenu};
+@@ -114,6 +134,7 @@ fn menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::me
+ }
+ 
+ /// Gives the builder the commands that reach the engine (which it has to be given as `AppState`).
++#[cfg(not(target_os = "android"))]
+ pub fn register_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+     builder.invoke_handler(tauri::generate_handler![
+         // selection
 diff --git a/tauri/tauri.android.conf.json b/tauri/tauri.android.conf.json
 new file mode 100644
 index 0000000..82dca00

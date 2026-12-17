@@ -1,0 +1,292 @@
+diff --git a/.github/workflows/android.yml b/.github/workflows/android.yml
+new file mode 100644
+index 0000000..0f23a9e
+--- /dev/null
++++ b/.github/workflows/android.yml
+@@ -0,0 +1,92 @@
++name: Android APK
++
++on:
++    push:
++        branches: ['**']
++        paths:
++            - '.github/workflows/android.yml'
++            - 'gpx-rs/**'
++            - 'wasm/**'
++            - 'website/**'
++            - 'tauri/**'
++            - 'Cargo.toml'
++            - 'Cargo.lock'
++    pull_request:
++        paths:
++            - '.github/workflows/android.yml'
++            - 'gpx-rs/**'
++            - 'wasm/**'
++            - 'website/**'
++            - 'tauri/**'
++            - 'Cargo.toml'
++            - 'Cargo.lock'
++    workflow_dispatch:
++
++permissions:
++    contents: read
++
++jobs:
++    build:
++        runs-on: ubuntu-latest
++        steps:
++            - name: Check out source
++              uses: actions/checkout@v5
++
++            - name: Set up Node.js
++              uses: actions/setup-node@v6
++              with:
++                  node-version: 24
++                  cache: npm
++                  cache-dependency-path: website/package-lock.json
++
++            - name: Set up Java
++              uses: actions/setup-java@v4
++              with:
++                  distribution: temurin
++                  java-version: '17'
++
++            - name: Set up Android SDK
++              uses: android-actions/setup-android@v4.0.4
++
++            - name: Install Android NDK
++              run: sdkmanager --install 'ndk;27.2.12479018' 'platforms;android-35' 'build-tools;35.0.0'
++
++            - name: Configure Rust targets
++              uses: dtolnay/rust-toolchain@stable
++              with:
++                  targets: aarch64-linux-android,wasm32-unknown-unknown
++
++            - name: Cache Rust build
++              uses: Swatinem/rust-cache@v2
++
++            - name: Install wasm-pack
++              uses: taiki-e/install-action@v2
++              with:
++                  tool: wasm-pack
++
++            - name: Build WebAssembly engine
++              run: wasm-pack build --target bundler
++              working-directory: wasm
++
++            - name: Install website dependencies
++              run: npm ci --prefix website
++
++            - name: Initialize Android project
++              working-directory: tauri
++              env:
++                  NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
++              run: npx --yes @tauri-apps/cli@2 android init --ci
++
++            - name: Build debug APK
++              working-directory: tauri
++              env:
++                  NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
++              run: npx --yes @tauri-apps/cli@2 android build --target aarch64 --debug --apk
++
++            - name: Upload APK
++              uses: actions/upload-artifact@v4
++              with:
++                  name: gpx-studio-android-apk
++                  path: tauri/gen/android/app/build/outputs/**/*.apk
++                  if-no-files-found: error
++                  retention-days: 14
+diff --git a/tauri/Cargo.toml b/tauri/Cargo.toml
+index 0204694..5131a57 100644
+--- a/tauri/Cargo.toml
++++ b/tauri/Cargo.toml
+@@ -25,6 +25,8 @@ tauri-build = { version = "2", features = [] }
+ 
+ [dependencies]
+ tauri = { version = "2", features = [] }
++
++[target.'cfg(not(target_os = "android"))'.dependencies]
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
+ uuid = { version = "1", features = ["serde"] }
+@@ -33,7 +35,6 @@ pollster = "1.0.1"
+ notify = "8.2.0"
+ notify-debouncer-mini = "0.7.0"
+ tauri-plugin-dialog = "2.8.2"
+-tauri-plugin-single-instance = "2.5.3"
+ tauri-plugin-opener = "2"
+ trash = "5"
+ # the tiles of the servers that refuse the origin of the window (see `commands::system::fetch_image`),
+@@ -42,6 +43,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
+ rustls = { version = "0.23", default-features = false, features = ["ring"] }
+ 
+ [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
++tauri-plugin-single-instance = "2.5.3"
+ tauri-plugin-process = "2.4.0"
+ tauri-plugin-updater = "2.14.1"
+ 
+diff --git a/tauri/README.md b/tauri/README.md
+index fdd16f4..f424428 100644
+--- a/tauri/README.md
++++ b/tauri/README.md
+@@ -1,7 +1,7 @@
+ # tauri
+ 
+-The desktop app of gpx.studio, built with [Tauri 2](https://v2.tauri.app/).
+-Its UI is the website ([`../website`](../website)), and it runs the engine of [`../gpx-rs`](../gpx-rs) natively instead of in WebAssembly.
++The desktop and Android shells of gpx.studio, built with [Tauri 2](https://v2.tauri.app/).
++The desktop app uses the website UI ([`../website`](../website)) and runs the engine of [`../gpx-rs`](../gpx-rs) natively. The Android app uses that same UI with the WebAssembly engine, so Android's system file picker can provide files without exposing desktop-style filesystem paths.
+ 
+ ## Development
+ 
+@@ -29,6 +29,22 @@ cd tauri
+ cargo tauri dev
+ ```
+ 
++### Building for Android
++
++Install Android Studio, the Android SDK Platform, Platform-Tools, Build-Tools, Command-line Tools and NDK. Set `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME`, then install the Rust targets `aarch64-linux-android` and `wasm32-unknown-unknown`.
++
++From the repository root, build the WebAssembly engine and website dependencies, initialize the Android project, and build an APK:
++
++```bash
++(cd wasm && wasm-pack build --target bundler)
++npm ci --prefix website
++cd tauri
++cargo tauri android init
++cargo tauri android build --target aarch64 --debug --apk
++```
++
++The Android CI workflow runs this build when code is pushed and uploads the debug APK as a workflow artifact. The Android build uses the browser engine and file picker; desktop folder watching and native file-system management are not part of this Android shell yet.
++
+ ### Testing
+ 
+ ```bash
+diff --git a/tauri/capabilities/default.json b/tauri/capabilities/default.json
+index 0d60cab..f62e0c5 100644
+--- a/tauri/capabilities/default.json
++++ b/tauri/capabilities/default.json
+@@ -2,6 +2,7 @@
+     "$schema": "../gen/schemas/desktop-schema.json",
+     "identifier": "default",
+     "description": "Permissions for the main window",
++    "platforms": ["linux", "macOS", "windows"],
+     "windows": ["main"],
+     "permissions": ["core:default", "updater:default", "process:allow-restart"]
+ }
+diff --git a/tauri/capabilities/mobile.json b/tauri/capabilities/mobile.json
+new file mode 100644
+index 0000000..e7be7fd
+--- /dev/null
++++ b/tauri/capabilities/mobile.json
+@@ -0,0 +1,8 @@
++{
++    "$schema": "../gen/schemas/desktop-schema.json",
++    "identifier": "mobile",
++    "description": "Core permissions for the Android app shell",
++    "platforms": ["android"],
++    "windows": ["main"],
++    "permissions": ["core:default"]
++}
+diff --git a/tauri/src/lib.rs b/tauri/src/lib.rs
+index 0f05577..e8c7a90 100644
+--- a/tauri/src/lib.rs
++++ b/tauri/src/lib.rs
+@@ -1,21 +1,30 @@
+ //! The desktop shell of gpx.studio. The engine of the files (`gpx-rs/engine`) runs in this
+ //! process, and the frontend talks to it through the commands of `commands`.
+ 
++#[cfg(not(target_os = "android"))]
+ mod bytes;
++#[cfg(not(target_os = "android"))]
+ mod commands;
++#[cfg(not(target_os = "android"))]
+ pub mod state;
++#[cfg(not(target_os = "android"))]
+ pub mod store;
++#[cfg(not(target_os = "android"))]
+ pub mod workspace;
+ 
++#[cfg(not(target_os = "android"))]
+ use commands::*;
++#[cfg(not(target_os = "android"))]
+ use tauri::{Emitter, Manager};
+ 
+ /// The engine of the app: each file has its own history, so that undoing only concerns the
+ /// selected files, and opening or closing a file is not something to undo.
++#[cfg(not(target_os = "android"))]
+ pub type Engine = gpx_engine::Engine<gpx_engine::PerFileHistory>;
+ 
+ /// The GPX files among what the system gave to the app (the arguments of the command line, when a
+ /// file is opened with it).
++#[cfg(not(target_os = "android"))]
+ pub fn gpx_paths(arguments: impl IntoIterator<Item = String>) -> Vec<std::path::PathBuf> {
+     arguments
+         .into_iter()
+@@ -29,7 +38,7 @@ pub fn gpx_paths(arguments: impl IntoIterator<Item = String>) -> Vec<std::path::
+         .collect()
+ }
+ 
+-#[cfg_attr(mobile, tauri::mobile_entry_point)]
++#[cfg(not(target_os = "android"))]
+ pub fn run() {
+     let builder = tauri::Builder::default();
+     // a single instance of the app: starting it again shows the one that runs (it has to be the
+@@ -89,6 +98,17 @@ pub fn run() {
+         });
+ }
+ 
++/// On Android, the app uses the website's WebAssembly engine and browser file picker. The desktop
++/// Rust filesystem backend relies on ordinary paths, which Android's document provider does not
++/// expose for files selected through the system picker.
++#[cfg(target_os = "android")]
++#[tauri::mobile_entry_point]
++pub fn run() {
++    tauri::Builder::default()
++        .run(tauri::generate_context!())
++        .expect("error while building gpx.studio for Android");
++}
++
+ #[cfg(target_os = "macos")]
+ fn menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+     use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem, Submenu};
+diff --git a/tauri/tauri.android.conf.json b/tauri/tauri.android.conf.json
+new file mode 100644
+index 0000000..6bcbe9c
+--- /dev/null
++++ b/tauri/tauri.android.conf.json
+@@ -0,0 +1,12 @@
++{
++    "$schema": "https://schema.tauri.app/config/2",
++    "build": {
++        "beforeBuildCommand": "npm --prefix ../website run build",
++        "frontendDist": "../website/build"
++    },
++    "bundle": {
++        "android": {
++            "minSdkVersion": 24
++        }
++    }
++}
+diff --git a/website/src/lib/engine/backend/index.ts b/website/src/lib/engine/backend/index.ts
+index fb4cbc6..d2a7c4a 100644
+--- a/website/src/lib/engine/backend/index.ts
++++ b/website/src/lib/engine/backend/index.ts
+@@ -4,7 +4,16 @@ export type { Backend } from './types';
+ 
+ /** Whether the page runs in the desktop app, which has the engine in its own process. */
+ export function inDesktopApp() {
+-    return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
++    return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window && !inMobileApp();
++}
++
++/** Android uses the browser engine so it can read files chosen through Android's file picker. */
++export function inMobileApp() {
++    return (
++        typeof window !== 'undefined' &&
++        '__TAURI_INTERNALS__' in window &&
++        /Android/i.test(navigator.userAgent)
++    );
+ }
+ 
+ /**

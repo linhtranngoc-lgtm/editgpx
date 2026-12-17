@@ -1,0 +1,84 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android.patch'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out build instructions
+        uses: actions/checkout@v5
+
+      - name: Check out the pinned gpx.studio source
+        run: |
+          git clone https://github.com/gpxstudio/gpx.studio.git source
+          git -C source checkout --detach 2336c5aa59b3b9f19bb8311acd8ed9a7ae207743
+          git -C source apply "$GITHUB_WORKSPACE/android.patch"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: source/website/package-lock.json
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+
+      - name: Install Android NDK
+        run: |
+          sdkmanager --install 'ndk;27.2.12479018' 'platforms;android-35' 'build-tools;35.0.0'
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Configure Rust targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,wasm32-unknown-unknown
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: source/tauri -> source/tauri/target
+
+      - name: Install wasm-pack
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+
+      - name: Build WebAssembly engine
+        run: wasm-pack build --target bundler
+        working-directory: source/wasm
+
+      - name: Install website dependencies
+        run: npm ci --prefix source/website
+
+      - name: Initialize Android project
+        working-directory: source/tauri
+        run: npx --yes @tauri-apps/cli@2 android init --ci
+
+      - name: Build debug APK
+        working-directory: source/tauri
+        run: npx --yes @tauri-apps/cli@2 android build --target aarch64 --debug --apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: editgpx-android-apk
+          path: source/tauri/gen/android/app/build/outputs/**/*.apk
+          if-no-files-found: error
+          retention-days: 14

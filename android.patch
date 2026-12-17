@@ -252,14 +252,14 @@ index 0f05577..e8c7a90 100644
      use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem, Submenu};
 diff --git a/tauri/tauri.android.conf.json b/tauri/tauri.android.conf.json
 new file mode 100644
-index 0000000..6bcbe9c
+index 0000000..82dca00
 --- /dev/null
 +++ b/tauri/tauri.android.conf.json
 @@ -0,0 +1,12 @@
 +{
 +    "$schema": "https://schema.tauri.app/config/2",
 +    "build": {
-+        "beforeBuildCommand": "npm --prefix ../website run build",
++        "beforeBuildCommand": "cd ../website && npx svelte-kit sync && npm run build",
 +        "frontendDist": "../website/build"
 +    },
 +    "bundle": {
